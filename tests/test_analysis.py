@@ -3,7 +3,8 @@ import pytest
 
 from isentropic import (iso_multi_integral, streamfunction, conditional_mean, isentropic_distribution,
                         diabatic_tendency, isentropic_mean_tendency, two_stream,
-                        entrainment_two_stream, entrainment_two_stream_water)
+                        entrainment_two_stream, entrainment_two_stream_water,
+                        streamfunction_percentile)
 
 TH = dict(th_min=300.0, th_max=350.0, nbin=51)
 DTH = 1.0
@@ -139,3 +140,32 @@ def test_entrainment_two_stream_water_recovers_plume():
     e1, d1 = entrainment_two_stream(m_up, h_up, h_mean, z)
     np.testing.assert_allclose(e0, e1)
     np.testing.assert_allclose(d0, d1)
+
+
+def test_streamfunction_percentile():
+    # edges 299.5 ... 305.5; Psi = 0, -2, -3, -1, -1, -2, 0: minimum at 301.5. Bin 304 descends
+    # inside the ascent (a secondary cell) and is left out of the ascending branch.
+    theta = 300.0 + np.arange(6.0)
+    mf = np.array([[-2.0, -1.0, 2.0, 0.0, -1.0, 2.0],
+                   [1.0, 0.0, 0.0, 0.0, 0.0, -1.0]])    # Psi >= 0: no overturning
+    area = np.full_like(mf, 1.0 / 6.0)                     # A = 1 at each level
+    q = np.array([1.0, 2.0, 10.0, 0.0, 5.0, 20.0])
+    pr = np.array([-1.0, -1.0 / 3.0, 0.0, 0.25, 0.5, 1.0])
+    out = streamfunction_percentile(mf, area, theta, 1.0, pr, {'q': mf * q})
+    np.testing.assert_allclose([out['M_down'][0], out['M_up'][0], out['psi_min'][0]], [-3.0, 4.0, -3.0])
+    # descent: -1 at 299.5, -1/3 at 300.5, 0 at 301.5; ascent: bin 302 carries pr 0-0.5, bin 305
+    # pr 0.5-1 (bins 303, 304 skipped)
+    np.testing.assert_allclose(out['theta'][0], [299.5, 300.5, 301.5, 302.0, 302.5, 305.5])
+    np.testing.assert_allclose(out['psi'][0], [0.0, -2.0, -3.0, -3.0, -2.0, 0.0])
+    np.testing.assert_allclose(out['f']['q'][0], [1.0, 2.0, 10.0, 10.0, 20.0])
+    # the ascending classes average to the two-stream ascent
+    ts = two_stream(mf, area, {'q': mf * q})
+    np.testing.assert_allclose((out['f']['q'][0, 2:] * np.diff(pr)[2:]).sum(), ts['f_up']['q'][0])
+    assert np.all(np.isnan(out['theta'][1]))
+
+
+def test_streamfunction_percentile_top_bins_without_ascent():
+    theta = 300.0 + np.arange(4.0)
+    mf = np.array([[-4.0, 2.0, 2.0, 0.0]])
+    out = streamfunction_percentile(mf, np.full_like(mf, 0.25), theta, 1.0, np.array([-1.0, 0.0, 0.5, 1.0]))
+    np.testing.assert_allclose(out['theta'][0], [299.5, 300.5, 301.5, 302.5])

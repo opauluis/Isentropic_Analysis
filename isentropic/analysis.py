@@ -160,3 +160,85 @@ def entrainment_two_stream_water(m_up, h_up, h_mean, qt_up, qt_mean, z, lf_ice):
         dlnm = np.gradient(np.log(m), z, axis=-1)
         prec = m * (ent * (np.asarray(qt_mean, dtype=float) - qt_up) - dq)
     return ent, ent - dlnm, prec
+
+
+def _interp_ascent(pr, x, y):
+    '''Linear interpolation of y at pr along x, which increases from 0 to 1 but has flat
+    stretches: each pr > 0 is placed in the segment [k-1, k] with k the first point where
+    x >= pr, and pr = 0 at the last point where x = 0.
+    '''
+    k = np.clip(np.searchsorted(x, pr, side='left'), 1, x.size - 1)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        w = np.clip((pr - x[k - 1]) / (x[k] - x[k - 1]), 0.0, 1.0)
+    out = y[k - 1] + w * (y[k] - y[k - 1])
+    return np.where(pr <= 0.0, y[np.searchsorted(x, 0.0, side='right') - 1], out)
+
+
+def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None):
+    '''The isentropic streamfunction recast in (z, pr), pr in [-1, 1] a signed percentile.
+
+    Psi(z, theta) (Eq. 3, cumulated from the lowest theta) has its minimum at theta*(z), which
+    separates the descending branch (theta < theta*, pr < 0) from the ascending one
+    (theta > theta*, pr > 0). Each branch keeps only the bins moving its way, so that pr is
+    monotonic in theta even where <rho w> changes sign more than once (secondary cells, i.e.
+    positive Psi, are left out):
+        M_down = A^-1 sum_{theta < theta*, <rho w> < 0} MF  (< 0),
+        M_up   = A^-1 sum_{theta > theta*, <rho w> > 0} MF  (> 0),
+        descent: pr = -1 + (cumulated descending MF from the lowest theta) / (A M_down),
+                 from -1 at the lowest theta to 0 at theta*,
+        ascent:  pr = 1 - (cumulated ascending MF from the highest theta) / (A M_up),
+                 from 0 at theta* to 1 at the highest theta,
+    so that psi(z, pr) = M_down (1 + pr) for pr < 0 and -M_up (1 - pr) for pr > 0; with a
+    single overturning cell and no net mass flux, M_down = -M_up = Psi_min. Within a bin the
+    mass flux is uniform in theta.
+
+    mf_sum: conditional sum of rho * w * area (..., nz, nbin)
+    area: conditional sum of area (..., nz, nbin)
+    theta: bin centres (nbin); dth: bin width
+    pr: percentile edges, increasing from -1 to 1 (default -1, -0.95, ..., 1)
+    flux_sums: optional dict {name: conditional sum of rho * w * f * area}
+
+    Returns a dict with
+      'pr': the edges (npr); 'M_up', 'M_down', 'psi_min' (..., nz) [kg m-2 s-1]
+      'theta': theta(z, pr) at the edges (..., nz, npr); theta(z, 0) = theta*
+      'psi': psi(z, pr) (..., nz, npr), Psi_min at pr = 0 (the two branches differ there by the
+             net mass flux and the secondary cells)
+      'f': {name: mean of f over each class [pr_k, pr_k+1], weighted by rho * w (..., nz, npr - 1)}
+    Levels with Psi_min >= 0 (no overturning) give NaN.
+    '''
+    pr = np.linspace(-1.0, 1.0, 41) if pr is None else np.asarray(pr, dtype=float)
+    mf = np.asarray(mf_sum, dtype=float)
+    lead, nbin = mf.shape[:-1], mf.shape[-1]
+    a_tot = np.sum(area, -1).reshape(-1)
+    edges = np.concatenate([np.asarray(theta, dtype=float) - 0.5 * dth, [theta[-1] + 0.5 * dth]])
+    mf2 = mf.reshape(-1, nbin)
+    fs2 = {name: np.asarray(v, dtype=float).reshape(-1, nbin) for name, v in (flux_sums or {}).items()}
+    n = mf2.shape[0]
+    out = {k: np.full((n, pr.size), np.nan) for k in ('theta', 'psi')}
+    f_out = {name: np.full((n, pr.size - 1), np.nan) for name in fs2}
+    m_up, m_dn, pmin = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+    ps = 0.5 * (pr + 1.0)  # [0, 1], for the interpolation that skips flat stretches
+    for i in range(n):
+        psi = np.concatenate([[0.0], np.cumsum(mf2[i])]) / a_tot[i]
+        j = int(np.argmin(psi))  # edge of the minimum
+        if not psi[j] < 0:
+            continue
+        b = np.arange(nbin)
+        sel = ((b < j) & (mf2[i] < 0)) | ((b >= j) & (mf2[i] > 0))
+        cm = np.concatenate([[0.0], np.cumsum(np.where(sel, mf2[i], 0.0))]) / a_tot[i]
+        dn, up = cm[j], cm[-1] - cm[j]
+        if not (dn < 0 and up > 0):
+            continue
+        x = np.where(np.arange(nbin + 1) <= j, -1.0 + cm / dn, (cm - cm[j]) / up)
+        xs = 0.5 * (x + 1.0)
+        m_up[i], m_dn[i], pmin[i] = up, dn, psi[j]
+        out['theta'][i] = _interp_ascent(ps, xs, edges)
+        out['psi'][i] = np.where(pr < 0, dn * (1.0 + pr), np.where(pr > 0, -up * (1.0 - pr), psi[j]))
+        m = _interp_ascent(ps, xs, cm)
+        for name, f in fs2.items():
+            cf = np.concatenate([[0.0], np.cumsum(np.where(sel, f[i], 0.0))]) / a_tot[i]
+            with np.errstate(invalid='ignore', divide='ignore'):
+                f_out[name][i] = np.diff(_interp_ascent(ps, xs, cf)) / np.diff(m)
+    return {'pr': pr, 'M_up': m_up.reshape(lead), 'M_down': m_dn.reshape(lead), 'psi_min': pmin.reshape(lead),
+            'theta': out['theta'].reshape(lead + (pr.size,)), 'psi': out['psi'].reshape(lead + (pr.size,)),
+            'f': {name: v.reshape(lead + (pr.size - 1,)) for name, v in f_out.items()}}
