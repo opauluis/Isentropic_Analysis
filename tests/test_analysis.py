@@ -147,21 +147,25 @@ def test_streamfunction_percentile():
     # inside the ascent (a secondary cell) and is left out of the ascending branch.
     theta = 300.0 + np.arange(6.0)
     mf = np.array([[-2.0, -1.0, 2.0, 0.0, -1.0, 2.0],
-                   [1.0, 0.0, 0.0, 0.0, 0.0, -1.0]])    # Psi >= 0: no overturning
+                   [1.0, 0.0, 0.0, 0.0, 0.0, -1.0]])    # Psi >= 0: a reversed cell
     area = np.full_like(mf, 1.0 / 6.0)                     # A = 1 at each level
     q = np.array([1.0, 2.0, 10.0, 0.0, 5.0, 20.0])
     pr = np.array([-1.0, -1.0 / 3.0, 0.0, 0.25, 0.5, 1.0])
     out = streamfunction_percentile(mf, area, theta, 1.0, pr, {'q': mf * q})
-    np.testing.assert_allclose([out['M_down'][0], out['M_up'][0], out['psi_min'][0]], [-3.0, 4.0, -3.0])
+    np.testing.assert_allclose([out['M_down'][0], out['M_up'][0], out['psi_ext'][0]], [-3.0, 4.0, -3.0])
+    assert not out['reversed'][0]
     # descent: -1 at 299.5, -1/3 at 300.5, 0 at 301.5; ascent: bin 302 carries pr 0-0.5, bin 305
     # pr 0.5-1 (bins 303, 304 skipped)
     np.testing.assert_allclose(out['theta'][0], [299.5, 300.5, 301.5, 302.0, 302.5, 305.5])
-    np.testing.assert_allclose(out['psi'][0], [0.0, -2.0, -3.0, -3.0, -2.0, 0.0])
+    # Psi of the kept bins (the secondary descent at 304 is left out, so it ends at +1)
+    np.testing.assert_allclose(out['psi'][0], [0.0, -2.0, -3.0, -2.0, -1.0, 1.0])
     np.testing.assert_allclose(out['f']['q'][0], [1.0, 2.0, 10.0, 10.0, 20.0])
     # the ascending classes average to the two-stream ascent
     ts = two_stream(mf, area, {'q': mf * q})
     np.testing.assert_allclose((out['f']['q'][0, 2:] * np.diff(pr)[2:]).sum(), ts['f_up']['q'][0])
-    assert np.all(np.isnan(out['theta'][1]))
+    # second level: ascent in the lowest bin, descent in the highest
+    assert out['reversed'][1]
+    np.testing.assert_allclose(out['theta'][1, [0, 2, -1]], [305.5, 300.5, 299.5])
 
 
 def test_streamfunction_percentile_top_bins_without_ascent():
@@ -169,3 +173,21 @@ def test_streamfunction_percentile_top_bins_without_ascent():
     mf = np.array([[-4.0, 2.0, 2.0, 0.0]])
     out = streamfunction_percentile(mf, np.full_like(mf, 0.25), theta, 1.0, np.array([-1.0, 0.0, 0.5, 1.0]))
     np.testing.assert_allclose(out['theta'][0], [299.5, 300.5, 301.5, 302.5])
+
+
+def test_streamfunction_percentile_reversed_cell():
+    # ascent at low theta, descent at high theta: Psi = 0, 2, 3, 2, 0, maximum at 301.5
+    theta = 300.0 + np.arange(4.0)
+    mf = np.array([[2.0, 1.0, -1.0, -2.0]])
+    area = np.full_like(mf, 0.25)
+    f = np.array([1.0, 2.0, 3.0, 4.0])
+    pr = np.array([-1.0, -1.0 / 3.0, 0.0, 1.0 / 3.0, 1.0])
+    out = streamfunction_percentile(mf, area, theta, 1.0, pr, {'f': mf * f})
+    assert out['reversed'][0]
+    np.testing.assert_allclose([out['M_up'][0], out['M_down'][0], out['psi_ext'][0]], [3.0, -3.0, 3.0])
+    # pr = +1 at the lowest theta (end of the ascent), -1 at the highest (end of the descent)
+    np.testing.assert_allclose(out['theta'][0], [303.5, 302.5, 301.5, 300.5, 299.5])
+    np.testing.assert_allclose(out['f']['f'][0], [4.0, 3.0, 2.0, 1.0])
+    # below the threshold: left out
+    weak = streamfunction_percentile(mf, area, theta, 1.0, pr, psi_threshold=5.0)
+    assert np.all(np.isnan(weak['theta']))

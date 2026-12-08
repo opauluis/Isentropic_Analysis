@@ -174,37 +174,34 @@ def _interp_ascent(pr, x, y):
     return np.where(pr <= 0.0, y[np.searchsorted(x, 0.0, side='right') - 1], out)
 
 
-def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None):
+def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None, psi_threshold=0.0):
     '''The isentropic streamfunction recast in (z, pr), pr in [-1, 1] a signed percentile.
 
-    Psi(z, theta) (Eq. 3, cumulated from the lowest theta) has its minimum at theta*(z), which
-    separates the descending branch (theta < theta*, pr < 0) from the ascending one
-    (theta > theta*, pr > 0). Each branch keeps only the bins moving its way, so that pr is
-    monotonic in theta even where <rho w> changes sign more than once (secondary cells, i.e.
-    positive Psi, are left out):
-        M_down = A^-1 sum_{theta < theta*, <rho w> < 0} MF  (< 0),
-        M_up   = A^-1 sum_{theta > theta*, <rho w> > 0} MF  (> 0),
-        descent: pr = -1 + (cumulated descending MF from the lowest theta) / (A M_down),
-                 from -1 at the lowest theta to 0 at theta*,
-        ascent:  pr = 1 - (cumulated ascending MF from the highest theta) / (A M_up),
-                 from 0 at theta* to 1 at the highest theta,
-    so that psi(z, pr) = M_down (1 + pr) for pr < 0 and -M_up (1 - pr) for pr > 0; with a
-    single overturning cell and no net mass flux, M_down = -M_up = Psi_min. Within a bin the
-    mass flux is uniform in theta.
+    Psi(z, theta) (Eq. 3, cumulated from the lowest theta) is split at theta*(z), the theta of
+    its extremum of largest magnitude, Psi_ext. In the lower and middle troposphere Psi_ext < 0:
+    air descends at theta < theta* and ascends at theta > theta*. Where the cell is reversed
+    (Psi_ext > 0, e.g. in the upper troposphere, where the ascent has lower theta than the
+    subsidence), it ascends at theta < theta* and descends at theta > theta*. pr follows the
+    direction of motion: pr > 0 on the ascending branch, pr < 0 on the descending one,
+    0 at theta* and |pr| = 1 at the end of each branch away from theta*. Each branch keeps only
+    the bins moving its way, so that pr is monotonic in theta (the weaker cells are left out):
+        |pr| = 1 - (mass flux of the branch between theta and its far end) / (that of the branch).
+    Within a bin the mass flux is uniform in theta.
 
     mf_sum: conditional sum of rho * w * area (..., nz, nbin)
     area: conditional sum of area (..., nz, nbin)
     theta: bin centres (nbin); dth: bin width
     pr: percentile edges, increasing from -1 to 1 (default -1, -0.95, ..., 1)
     flux_sums: optional dict {name: conditional sum of rho * w * f * area}
+    psi_threshold: levels with |Psi_ext| below this [kg m-2 s-1] are left out (NaN)
 
     Returns a dict with
-      'pr': the edges (npr); 'M_up', 'M_down', 'psi_min' (..., nz) [kg m-2 s-1]
+      'pr': the edges (npr)
+      'M_up', 'M_down': mass flux of the ascending (> 0) and descending (< 0) branch (..., nz)
+      'psi_ext': Psi at theta* (..., nz); 'reversed': Psi_ext > 0 (..., nz)
       'theta': theta(z, pr) at the edges (..., nz, npr); theta(z, 0) = theta*
-      'psi': psi(z, pr) (..., nz, npr), Psi_min at pr = 0 (the two branches differ there by the
-             net mass flux and the secondary cells)
+      'psi': Psi of the two branches (the bins kept) at theta(z, pr) (..., nz, npr)
       'f': {name: mean of f over each class [pr_k, pr_k+1], weighted by rho * w (..., nz, npr - 1)}
-    Levels with Psi_min >= 0 (no overturning) give NaN.
     '''
     pr = np.linspace(-1.0, 1.0, 41) if pr is None else np.asarray(pr, dtype=float)
     mf = np.asarray(mf_sum, dtype=float)
@@ -216,29 +213,32 @@ def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None)
     n = mf2.shape[0]
     out = {k: np.full((n, pr.size), np.nan) for k in ('theta', 'psi')}
     f_out = {name: np.full((n, pr.size - 1), np.nan) for name in fs2}
-    m_up, m_dn, pmin = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
-    ps = 0.5 * (pr + 1.0)  # [0, 1], for the interpolation that skips flat stretches
+    m_up, m_dn, pext = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+    b = np.arange(nbin)
     for i in range(n):
         psi = np.concatenate([[0.0], np.cumsum(mf2[i])]) / a_tot[i]
-        j = int(np.argmin(psi))  # edge of the minimum
-        if not psi[j] < 0:
+        j = int(np.argmax(np.abs(psi)))   # edge of theta*
+        sgn = np.sign(psi[j])              # -1: usual cell, +1: reversed cell
+        if sgn == 0 or not abs(psi[j]) >= psi_threshold:
             continue
-        b = np.arange(nbin)
-        sel = ((b < j) & (mf2[i] < 0)) | ((b >= j) & (mf2[i] > 0))
+        # below theta*: bins moving with sign sgn (descent if sgn < 0), above: sign -sgn
+        sel = ((b < j) & (sgn * mf2[i] > 0)) | ((b >= j) & (sgn * mf2[i] < 0))
         cm = np.concatenate([[0.0], np.cumsum(np.where(sel, mf2[i], 0.0))]) / a_tot[i]
-        dn, up = cm[j], cm[-1] - cm[j]
-        if not (dn < 0 and up > 0):
+        lo, hi = cm[j], cm[-1] - cm[j]
+        if not (sgn * lo > 0 and sgn * hi < 0):
             continue
-        x = np.where(np.arange(nbin + 1) <= j, -1.0 + cm / dn, (cm - cm[j]) / up)
-        xs = 0.5 * (x + 1.0)
-        m_up[i], m_dn[i], pmin[i] = up, dn, psi[j]
-        out['theta'][i] = _interp_ascent(ps, xs, edges)
-        out['psi'][i] = np.where(pr < 0, dn * (1.0 + pr), np.where(pr > 0, -up * (1.0 - pr), psi[j]))
-        m = _interp_ascent(ps, xs, cm)
+        # q: -1 at the lowest theta, 0 at theta*, 1 at the highest; pr = q (usual) or -q (reversed)
+        q = np.where(np.arange(nbin + 1) <= j, -1.0 + cm / lo, (cm - cm[j]) / hi)
+        qs = 0.5 * (q + 1.0)
+        at = 0.5 * (1.0 - sgn * pr)       # q at each pr, mapped to [0, 1]
+        m_up[i], m_dn[i], pext[i] = (hi, lo, psi[j]) if sgn < 0 else (lo, hi, psi[j])
+        out['theta'][i] = _interp_ascent(at, qs, edges)
+        out['psi'][i] = _interp_ascent(at, qs, cm)
         for name, f in fs2.items():
             cf = np.concatenate([[0.0], np.cumsum(np.where(sel, f[i], 0.0))]) / a_tot[i]
             with np.errstate(invalid='ignore', divide='ignore'):
-                f_out[name][i] = np.diff(_interp_ascent(ps, xs, cf)) / np.diff(m)
-    return {'pr': pr, 'M_up': m_up.reshape(lead), 'M_down': m_dn.reshape(lead), 'psi_min': pmin.reshape(lead),
+                f_out[name][i] = np.diff(_interp_ascent(at, qs, cf)) / np.diff(out['psi'][i])
+    return {'pr': pr, 'M_up': m_up.reshape(lead), 'M_down': m_dn.reshape(lead), 'psi_ext': pext.reshape(lead),
+            'reversed': (pext > 0).reshape(lead),
             'theta': out['theta'].reshape(lead + (pr.size,)), 'psi': out['psi'].reshape(lead + (pr.size,)),
             'f': {name: v.reshape(lead + (pr.size - 1,)) for name, v in f_out.items()}}
