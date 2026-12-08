@@ -127,3 +127,36 @@ def entrainment_two_stream(m_up, h_up, h_mean, z, source=None):
         ent = rhs / (h_up - np.asarray(h_mean, dtype=float))
         dlnm = np.gradient(np.log(np.where(m_up > 0, m_up, np.nan)), z, axis=-1)
     return ent, ent - dlnm
+
+
+def entrainment_two_stream_water(m_up, h_up, h_mean, qt_up, qt_mean, z, lf_ice):
+    '''Bulk entrainment, detrainment and precipitation of the mean ascent, with the ice
+    removed by precipitation (the L_f P_ice of Eq. 21) closed by a total-water budget.
+
+    The mean ascent is a single plume with
+        dM_up/dz = (E - D) M_up,
+        d(M_up qt_up)/dz = E M_up qt_mean - D M_up qt_up - P,
+        d(M_up h_up)/dz = E M_up h_mean - D M_up h_up + lf_ice P,
+    where qt is the non-precipitating total water, P >= 0 the net conversion of it to
+    precipitation [kg m-3 s-1], and lf_ice = L_f * (ice fraction of the precipitation).
+    Eliminating P:
+        E = (dh_up/dz + lf_ice dqt_up/dz) / (h_mean - h_up + lf_ice (qt_mean - qt_up)),
+        D = E - dln(M_up)/dz,   P = M_up (E (qt_mean - qt_up) - dqt_up/dz).
+    With lf_ice = 0 this reduces to entrainment_two_stream with no source.
+
+    m_up, h_up, h_mean, qt_up, qt_mean: (..., nz); qt in kg/kg, h in J/kg
+    z: heights (nz) [m]; lf_ice: scalar or (..., nz) [J/kg]
+    Returns E, D [m-1] and P [kg m-3 s-1] (..., nz). P < 0 (net evaporation into the ascent)
+    is returned as is; levels with M_up <= 0 give NaN.
+    '''
+    m_up = np.asarray(m_up, dtype=float)
+    h_up = np.asarray(h_up, dtype=float)
+    qt_up = np.asarray(qt_up, dtype=float)
+    dq = np.gradient(qt_up, z, axis=-1)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        ent = ((np.gradient(h_up, z, axis=-1) + lf_ice * dq)
+               / (np.asarray(h_mean, dtype=float) - h_up + lf_ice * (np.asarray(qt_mean, dtype=float) - qt_up)))
+        m = np.where(m_up > 0, m_up, np.nan)
+        dlnm = np.gradient(np.log(m), z, axis=-1)
+        prec = m * (ent * (np.asarray(qt_mean, dtype=float) - qt_up) - dq)
+    return ent, ent - dlnm, prec
