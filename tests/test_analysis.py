@@ -3,7 +3,8 @@ import pytest
 
 from isentropic import (iso_multi_integral, streamfunction, conditional_mean, isentropic_distribution,
                         diabatic_tendency, isentropic_mean_tendency, two_stream,
-                        entrainment_two_stream, entrainment_two_stream_water)
+                        entrainment_two_stream, entrainment_two_stream_water,
+                        mass_flux_percentile)
 
 TH = dict(th_min=300.0, th_max=350.0, nbin=51)
 DTH = 1.0
@@ -139,3 +140,29 @@ def test_entrainment_two_stream_water_recovers_plume():
     e1, d1 = entrainment_two_stream(m_up, h_up, h_mean, z)
     np.testing.assert_allclose(e0, e1)
     np.testing.assert_allclose(d0, d1)
+
+
+def test_mass_flux_percentile():
+    theta = 300.0 + np.arange(6.0)            # bin edges at 299.5, 300.5, ..., 305.5
+    mf = np.array([[-5.0, 1.0, 0.0, 2.0, -1.0, 1.0],     # three ascending bins, 4 in total
+                   [-1.0, 0.0, 0.0, 0.0, 0.0, -1.0]])    # no ascent
+    area = np.full_like(mf, 2.0)
+    q = np.array([1.0, 10.0, 0.0, 20.0, 5.0, 30.0])
+    pr = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
+    out = mass_flux_percentile(mf, area, theta, 1.0, pr, {'q': mf * q})
+    np.testing.assert_allclose(out['M_up'], [4.0 / 12.0, 0.0])
+    # top 25%: the bin at 305 (weight 1); next 50%: the bin at 303 (weight 2), bin 304 skipped
+    # (descending); last 25%: the bin at 301
+    np.testing.assert_allclose(out['theta'][0], [305.5, 304.5, 303.0, 302.5, 300.5])
+    np.testing.assert_allclose(out['f']['q'][0], [30.0, 20.0, 20.0, 10.0])
+    # the classes add up to the two-stream mean of the ascent
+    ts = two_stream(mf, area, {'q': mf * q})
+    np.testing.assert_allclose((out['f']['q'][0] * np.diff(pr)).sum(), ts['f_up']['q'][0])
+    assert np.all(np.isnan(out['theta'][1]))
+
+
+def test_mass_flux_percentile_top_bins_without_ascent():
+    theta = 300.0 + np.arange(4.0)
+    mf = np.array([[2.0, 2.0, 0.0, -1.0]])   # ascent only in the two lowest bins
+    out = mass_flux_percentile(mf, np.ones_like(mf), theta, 1.0, np.array([0.0, 0.5, 1.0]))
+    np.testing.assert_allclose(out['theta'][0], [301.5, 300.5, 299.5])

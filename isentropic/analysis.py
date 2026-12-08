@@ -160,3 +160,69 @@ def entrainment_two_stream_water(m_up, h_up, h_mean, qt_up, qt_mean, z, lf_ice):
         dlnm = np.gradient(np.log(m), z, axis=-1)
         prec = m * (ent * (np.asarray(qt_mean, dtype=float) - qt_up) - dq)
     return ent, ent - dlnm, prec
+
+
+def _interp_ascent(pr, x, y):
+    '''Linear interpolation of y at pr along x, which increases from 0 to 1 but has flat
+    stretches (bins with no ascent): each pr > 0 is placed in the segment [k-1, k] with k the
+    first point where x >= pr, and pr = 0 at the last point where x = 0 (the top of the ascent).
+    '''
+    k = np.clip(np.searchsorted(x, pr, side='left'), 1, x.size - 1)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        w = np.clip((pr - x[k - 1]) / (x[k] - x[k - 1]), 0.0, 1.0)
+    out = y[k - 1] + w * (y[k] - y[k - 1])
+    return np.where(pr <= 0.0, y[np.searchsorted(x, 0.0, side='right') - 1], out)
+
+
+def mass_flux_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None):
+    '''The ascending mass flux recast in (z, pr), pr the percentile of the upward mass flux.
+
+    At each level the ascending bins (<rho w> > 0) are cumulated from the highest theta down:
+        Psi_up(z, theta) = A^-1 sum_{theta' >= theta, <rho w> > 0} MF,   pr = Psi_up / M_up,
+    so that pr = 0 at the top of the theta range and pr = 1 at its bottom, and the class
+    [pr_k, pr_k+1] is the fraction pr_k+1 - pr_k of the ascent with the highest theta below
+    the top pr_k. Within a bin the mass flux is taken as uniform in theta (as the linear
+    interpolation of Psi between bin edges). Descending bins are left out, so that pr is
+    monotonic even where <rho w> changes sign more than once.
+
+    mf_sum: conditional sum of rho * w * area (..., nz, nbin)
+    area: conditional sum of area (..., nz, nbin)
+    theta: bin centres (nbin); dth: bin width
+    pr: percentile edges, increasing from 0 to 1 (default 0, 0.05, ..., 1)
+    flux_sums: optional dict {name: conditional sum of rho * w * f * area}
+
+    Returns a dict with
+      'pr': the edges (npr); 'M_up': mass flux of the ascent [kg m-2 s-1] (..., nz)
+      'theta': theta at the edges, theta(z, pr) (..., nz, npr): the isopleths of the ascent
+      'f': {name: mean of f over each class, (..., nz, npr - 1)}, weighted by rho * w
+    Levels with no ascent give NaN.
+    '''
+    pr = np.linspace(0.0, 1.0, 21) if pr is None else np.asarray(pr, dtype=float)
+    mf = np.asarray(mf_sum, dtype=float)
+    up = mf > 0
+    lead, nbin = mf.shape[:-1], mf.shape[-1]
+    a_tot = np.sum(area, -1)
+    # theta at the bin edges, from the top down, and the cumulative sums at those edges
+    edges = np.concatenate([np.asarray(theta, dtype=float) - 0.5 * dth, [theta[-1] + 0.5 * dth]])[::-1]
+
+    def cum_from_top(x):
+        c = np.cumsum(np.where(up, x, 0.0)[..., ::-1], -1)
+        return np.concatenate([np.zeros(lead + (1,)), c], -1).reshape(-1, nbin + 1)
+
+    cm = cum_from_top(mf)
+    cf = {name: cum_from_top(np.asarray(fs, dtype=float)) for name, fs in (flux_sums or {}).items()}
+    n = cm.shape[0]
+    th_out = np.full((n, pr.size), np.nan)
+    f_out = {name: np.full((n, pr.size - 1), np.nan) for name in cf}
+    for i in range(n):
+        tot = cm[i, -1]
+        if not tot > 0:
+            continue
+        x = cm[i] / tot
+        th_out[i] = _interp_ascent(pr, x, edges)
+        for name, c in cf.items():
+            cpr = _interp_ascent(pr, x, c[i])
+            f_out[name][i] = np.diff(cpr) / (np.diff(pr) * tot)
+    return {'pr': pr, 'M_up': cm[:, -1].reshape(lead) / a_tot,
+            'theta': th_out.reshape(lead + (pr.size,)),
+            'f': {name: v.reshape(lead + (pr.size - 1,)) for name, v in f_out.items()}}
