@@ -97,3 +97,33 @@ def two_stream(mf_sum, area, flux_sums=None):
             out['f_up'][name] = np.sum(np.where(up, fs, 0.0), -1) / mf_up
             out['f_down'][name] = np.sum(np.where(up, 0.0, fs), -1) / mf_down
     return out
+
+
+def entrainment_two_stream(m_up, h_up, h_mean, z, source=None):
+    '''Bulk entrainment and detrainment rates of the mean ascent, Eqs. (20)-(23).
+
+    The mean ascent of the two-stream decomposition is treated as a single plume:
+        dM_up/dz = (E - D) M_up,
+        d(M_up h_up)/dz = E M_up h_mean - D M_up h_up + S,
+    with h a conserved variable (the paper uses the moist static energy, Eq. 19), entrained
+    air at the horizontal mean h_mean, and S a source of h in the ascent (the paper's
+    L_f P_ice, ice removed by precipitation). Solved for
+        E = (S / M_up - dh_up/dz) / (h_up - h_mean),   D = E - dln(M_up)/dz.
+
+    m_up: mass transport of the mean ascent M_up [kg m-2 s-1] (..., nz), e.g. two_stream()['M_up']
+    h_up: h in the mean ascent (..., nz), e.g. two_stream()['f_up'][name]
+    h_mean: horizontal mean of h (..., nz)
+    z: heights (nz) [m]
+    source: optional S [units of h times kg m-3 s-1] (..., nz); default 0
+    Returns E, D [m-1] (..., nz). E < 0 where h_up increases with height (the paper uses the
+    result in the lower 8-10 km only); levels with M_up <= 0 or h_up == h_mean give NaN.
+    '''
+    m_up = np.asarray(m_up, dtype=float)
+    h_up = np.asarray(h_up, dtype=float)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        rhs = -np.gradient(h_up, z, axis=-1)
+        if source is not None:
+            rhs = rhs + np.asarray(source, dtype=float) / m_up
+        ent = rhs / (h_up - np.asarray(h_mean, dtype=float))
+        dlnm = np.gradient(np.log(np.where(m_up > 0, m_up, np.nan)), z, axis=-1)
+    return ent, ent - dlnm

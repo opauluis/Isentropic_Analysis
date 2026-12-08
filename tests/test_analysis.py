@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from isentropic import (iso_multi_integral, streamfunction, conditional_mean, isentropic_distribution,
-                        diabatic_tendency, isentropic_mean_tendency, two_stream)
+                        diabatic_tendency, isentropic_mean_tendency, two_stream,
+                        entrainment_two_stream)
 
 TH = dict(th_min=300.0, th_max=350.0, nbin=51)
 DTH = 1.0
@@ -89,3 +90,27 @@ def test_diabatic_tendency_of_cooling_updraft():
     np.testing.assert_allclose(np.nansum(mean_tend[k, i_up] * area[k, i_up]) / area[k, i_up].sum(),
                                -W * gamma, rtol=0.05)
     assert np.isnan(mean_tend[k, 20])
+
+
+@pytest.mark.parametrize("with_source", [False, True])
+def test_entrainment_two_stream_recovers_plume(with_source):
+    # Plume with prescribed E(z), D(z): M_up from dM/dz = (E - D) M, an arbitrary h_up(z), and
+    # h_mean chosen so that dh_up/dz = E (h_mean - h_up) + S / M_up holds exactly.
+    z = np.linspace(500.0, 8000.0, 3000)  # no level where dh_up/dz = 0 exactly (0/0)
+    ent = 1e-4 + 5e-4 * np.exp(-z / 3000.0)
+    det = 2e-4 + 1e-3 * np.exp(-z / 2000.0)
+    m_up = 0.03 * np.exp(np.concatenate([[0.0], np.cumsum(0.5 * np.diff(z) * ((ent - det)[1:] + (ent - det)[:-1]))]))
+    h_up = 345e3 - 4e3 * np.sin(z / 8000.0 * np.pi)
+    src = 1e-3 * m_up * np.exp(-z / 4000.0) if with_source else None
+    dh = np.gradient(h_up, z)
+    h_mean = h_up + (dh - (src / m_up if with_source else 0.0)) / ent
+    e, d = entrainment_two_stream(m_up, h_up, h_mean, z, src)
+    inner = slice(1, -1)  # one-sided differences at the ends
+    np.testing.assert_allclose(e[inner], ent[inner], rtol=1e-4)
+    np.testing.assert_allclose(d[inner], det[inner], rtol=1e-3, atol=1e-7)
+
+
+def test_entrainment_two_stream_no_ascent():
+    z = np.arange(5.0) * 100.0
+    e, d = entrainment_two_stream(np.zeros(5), np.full(5, 1.0), np.zeros(5), z)
+    assert np.all(np.isnan(d))
