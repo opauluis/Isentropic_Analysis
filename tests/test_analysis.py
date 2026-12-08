@@ -3,7 +3,7 @@ import pytest
 
 from isentropic import (iso_multi_integral, streamfunction, conditional_mean, isentropic_distribution,
                         diabatic_tendency, isentropic_mean_tendency, two_stream,
-                        entrainment_two_stream)
+                        entrainment_two_stream, entrainment_two_stream_water)
 
 TH = dict(th_min=300.0, th_max=350.0, nbin=51)
 DTH = 1.0
@@ -114,3 +114,28 @@ def test_entrainment_two_stream_no_ascent():
     z = np.arange(5.0) * 100.0
     e, d = entrainment_two_stream(np.zeros(5), np.full(5, 1.0), np.zeros(5), z)
     assert np.all(np.isnan(d))
+
+
+def test_entrainment_two_stream_water_recovers_plume():
+    # Plume with prescribed E, D and precipitation P; qt_mean and h_mean built so that the
+    # water and energy budgets hold exactly, with ice precipitation lf_ice * P as the source.
+    z = np.linspace(500.0, 9000.0, 3000)
+    ent = 1e-4 + 5e-4 * np.exp(-z / 3000.0)
+    det = 2e-4 + 1e-3 * np.exp(-z / 2000.0)
+    m_up = 0.03 * np.exp(np.concatenate([[0.0], np.cumsum(0.5 * np.diff(z) * ((ent - det)[1:] + (ent - det)[:-1]))]))
+    prec = 2e-8 * np.exp(-((z - 4000.0) / 2000.0) ** 2) * m_up / 0.01
+    lf_ice = 0.3336e6 * np.clip((273.16 - (300.0 - 6.5e-3 * z)) / 20.0, 0.0, 1.0)
+    qt_up = 0.018 * np.exp(-z / 2500.0) + 1e-3
+    h_up = 345e3 - 4e3 * np.sin(z / 8000.0 * np.pi)
+    qt_mean = qt_up + (np.gradient(qt_up, z) + prec / m_up) / ent
+    h_mean = h_up + (np.gradient(h_up, z) - lf_ice * prec / m_up) / ent
+    e, d, p = entrainment_two_stream_water(m_up, h_up, h_mean, qt_up, qt_mean, z, lf_ice)
+    inner = slice(1, -1)
+    np.testing.assert_allclose(e[inner], ent[inner], rtol=1e-4)
+    np.testing.assert_allclose(d[inner], det[inner], rtol=1e-3, atol=1e-7)
+    np.testing.assert_allclose(p[inner], prec[inner], rtol=1e-3, atol=1e-12)
+    # no ice: same E and D as entrainment_two_stream without source
+    e0, d0, _ = entrainment_two_stream_water(m_up, h_up, h_mean, qt_up, qt_mean, z, 0.0)
+    e1, d1 = entrainment_two_stream(m_up, h_up, h_mean, z)
+    np.testing.assert_allclose(e0, e1)
+    np.testing.assert_allclose(d0, d1)
