@@ -36,7 +36,8 @@ outside the repository first.
 ## Contents
 
 - `isentropic/thermo.py`: thermodynamic constants and functions (saturation vapor pressure,
-  moist entropy, equivalent potential temperature, Gibbs free energies, ...). Mixing ratios
+  moist entropy, equivalent potential temperature, Gibbs free energies, ...), and `retrieve_vapor`,
+  the vapor mixing ratio that gives a frozen theta_e for given pressure, temperature and total water). Mixing ratios
   are per unit mass of dry air, pressure in Pa.
 - `isentropic/binning.py`: conditional sums in (z, theta_e) coordinates
   (`iso_integral`, `iso_multi_integral`, `iso_multicell_integral`) and time-averaged

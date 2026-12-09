@@ -270,3 +270,42 @@ def density_dry(p,T,rv,rl,ri):
 
 
     
+
+
+def ice_fraction_ramp(T, t_ice=253.16, t_liq=273.16):
+    '''Fraction of the condensate that is ice: 0 above t_liq, 1 below t_ice, linear in between
+    (SAM1MOM's ramp).'''
+    from numpy import clip
+    return clip((t_liq - T) / (t_liq - t_ice), 0.0, 1.0)
+
+
+def retrieve_vapor(P, T, rt, theta_ef, ice_frac=None, rv_min=1e-10, niter=60):
+    '''Water vapor mixing ratio rv such that
+        frozen_equivalent_potential_temperature(P, T, rv, rl, ri) = theta_ef,
+    with the condensate rt - rv split into ice ri = ice_frac * (rt - rv) and liquid rl.
+
+    Meant for bin means of the isentropic sums (mean T, total water and theta_ef in each
+    (z, theta_ef) bin, P the mean pressure of the level), where the vapor is not binned.
+    theta_ef increases monotonically with rv at fixed P, T and rt, so rv is found by bisection
+    in [rv_min, rt]; where theta_ef is above (below) the range it is clipped to rt (rv_min).
+
+    P: Pa; T: K; rt: kg/kg (mixing ratios, as in the rest of this module); theta_ef: K
+    ice_frac: fraction of the condensate that is ice; default ice_fraction_ramp(T)
+    Returns rv with the broadcast shape of the inputs.
+    '''
+    from numpy import broadcast_arrays, where, asarray
+    P, T, rt, theta_ef = broadcast_arrays(*(asarray(x, dtype=float) for x in (P, T, rt, theta_ef)))
+    fi = ice_fraction_ramp(T) if ice_frac is None else broadcast_arrays(asarray(ice_frac, dtype=float), T)[0]
+    rt = maximum(rt, rv_min)
+
+    def theta(rv):
+        rc = rt - rv
+        return frozen_equivalent_potential_temperature(P, T, rv, (1.0 - fi) * rc, fi * rc)
+
+    lo, hi = rv_min + 0.0 * rt, rt.copy()
+    for _ in range(niter):
+        mid = 0.5 * (lo + hi)
+        above = theta(mid) > theta_ef
+        hi = where(above, mid, hi)
+        lo = where(above, lo, mid)
+    return 0.5 * (lo + hi)
