@@ -162,7 +162,8 @@ def entrainment_two_stream_water(m_up, h_up, h_mean, qt_up, qt_mean, z, lf_ice):
     return ent, ent - dlnm, prec
 
 
-def entrainment_flux_water(m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean, z, lf_ice):
+def entrainment_flux_water(m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean, z, lf_ice,
+                           source_h=0.0, source_qt=0.0):
     '''Bulk entrainment, detrainment and precipitation of a plume from its measured fluxes.
 
     Same budgets as entrainment_two_stream_water, but with the upward fluxes of moist static
@@ -170,12 +171,15 @@ def entrainment_flux_water(m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean, z, l
     include the covariance of w and h within the plume), and the detrained air carrying
     h_det and qt_det (e.g. the plume's area-mean or class-mean values):
         dM/dz = (E - D) M,
-        df_qt/dz = E M qt_mean - D M qt_det - P,
-        df_h/dz = E M h_mean - D M h_det + lf_ice P.
-    Eliminating D and P:
-        E = (df_h/dz - h_det dM/dz + lf_ice (df_qt/dz - qt_det dM/dz))
+        df_qt/dz = E M qt_mean - D M qt_det - P + source_qt,
+        df_h/dz = E M h_mean - D M h_det + lf_ice P + source_h,
+    where h_mean, qt_mean are the properties of the entrained air (the horizontal mean in
+    PM13, or e.g. the mean of the air outside the plume), and source_h, source_qt other sources
+    per unit volume [W m-3, kg m-3 s-1] (radiative heating, a residual of the budget).
+    Eliminating D and P, with g_h = df_h/dz - source_h and g_q = df_qt/dz - source_qt:
+        E = (g_h - h_det dM/dz + lf_ice (g_q - qt_det dM/dz))
             / (M (h_mean - h_det + lf_ice (qt_mean - qt_det))),
-        D = E - dln(M)/dz,   P = E M (qt_mean - qt_det) + qt_det dM/dz - df_qt/dz.
+        D = E - dln(M)/dz,   P = E M (qt_mean - qt_det) + qt_det dM/dz - g_q.
     With f_h = M h_det and f_qt = M qt_det this is entrainment_two_stream_water.
 
     m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean: (..., nz); fluxes per unit area
@@ -185,9 +189,9 @@ def entrainment_flux_water(m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean, z, l
     m_up, f_h, h_det, f_qt, qt_det = (np.asarray(x, dtype=float) for x in (m_up, f_h, h_det, f_qt, qt_det))
     m = np.where(m_up > 0, m_up, np.nan)
     dm = np.gradient(m, z, axis=-1)
-    dfq = np.gradient(f_qt, z, axis=-1)
+    dfq = np.gradient(f_qt, z, axis=-1) - source_qt
     with np.errstate(invalid='ignore', divide='ignore'):
-        ent = ((np.gradient(f_h, z, axis=-1) - h_det * dm + lf_ice * (dfq - qt_det * dm))
+        ent = ((np.gradient(f_h, z, axis=-1) - source_h - h_det * dm + lf_ice * (dfq - qt_det * dm))
                / (m * (np.asarray(h_mean, dtype=float) - h_det
                        + lf_ice * (np.asarray(qt_mean, dtype=float) - qt_det))))
         det = ent - dm / m
