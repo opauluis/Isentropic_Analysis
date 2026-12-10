@@ -163,6 +163,15 @@ def test_entrainment_flux_water():
     np.testing.assert_allclose(e[inner], ent[inner], rtol=1e-4)
     np.testing.assert_allclose(d[inner], det[inner], rtol=1e-3, atol=1e-7)
     np.testing.assert_allclose(p[inner], prec[inner], rtol=1e-3, atol=1e-12)
+    # sources: the same plume with radiative cooling and a residual in both budgets
+    add_h = 50.0 * np.exp(-z / 5000.0)          # flux added by the sources (W m-2, kg m-2 s-1)
+    add_q = -2e-6 * np.exp(-z / 2000.0)
+    src_h, src_q = np.gradient(add_h, z), np.gradient(add_q, z)
+    e3, d3, p3 = entrainment_flux_water(m, f_h + add_h, h_det, f_qt + add_q, qt_det,
+                                        h_mean, qt_mean, z, lf_ice, source_h=src_h, source_qt=src_q)
+    np.testing.assert_allclose(e3, e, rtol=1e-6)
+    np.testing.assert_allclose(d3, d, rtol=1e-6, atol=1e-12)
+    np.testing.assert_allclose(p3, p, rtol=1e-6, atol=1e-15)
     # fluxes equal to M h_det, M qt_det: same as entrainment_two_stream_water, up to the
     # finite-difference product rule (d(M h)/dz - h dM/dz vs M dh/dz)
     e1, d1, p1 = entrainment_flux_water(m, m * h_det, h_det, m * qt_det, qt_det, h_mean, qt_mean, z, lf_ice)
