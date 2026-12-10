@@ -48,7 +48,8 @@ outside the repository first.
   and the two-stream mean ascent/descent `M_up`, `M_down`, `f_up`, `f_down` (Eqs. 14-17),
   and the bulk entrainment and detrainment rates of the mean ascent (`entrainment_two_stream`,
   Eqs. 20-23); `entrainment_two_stream_water` closes the ice-precipitation term
-  with the total-water budget of the ascent). `streamfunction_percentile` recasts Psi in (z, pr), pr in [-1, 1] a signed
+  with the total-water budget of the ascent; `entrainment_flux_water` does the same from measured
+  fluxes sum(rho w h), sum(rho w qt), with the detrained air at given h and qt). `streamfunction_percentile` recasts Psi in (z, pr), pr in [-1, 1] a signed
   percentile of the descending (pr < 0) and ascending (pr > 0) mass flux, 0 at the extremum of Psi
   (reversed cells, with the ascent at lower theta_e than the descent, included).
 - `isentropic/sam.py`: SAM 3D output to mass flux, theta_e and frozen theta_e, cloud mask
