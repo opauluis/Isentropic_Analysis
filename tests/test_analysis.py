@@ -179,6 +179,16 @@ def test_entrainment_flux_water():
     np.testing.assert_allclose(e1[inner], e2[inner], rtol=5e-3)
     np.testing.assert_allclose(d1[inner], d2[inner], rtol=5e-3, atol=1e-8)
     np.testing.assert_allclose(p1[inner], p2[inner], rtol=5e-3, atol=1e-12)
+    # descending stream: the mirrored plume (M, fluxes and P of opposite sign) has the same E, D
+    # per unit M, and the default (ascending) call masks it
+    em, dmn, pm = entrainment_flux_water(-m, -f_h, h_det, -f_qt, qt_det, h_mean, qt_mean, z, lf_ice,
+                                         descending=True)
+    np.testing.assert_allclose(em, e, rtol=1e-12)
+    np.testing.assert_allclose(dmn, d, rtol=1e-12, atol=1e-15)
+    np.testing.assert_allclose(pm, -p, rtol=1e-12, atol=1e-20)
+    assert np.all(np.isnan(entrainment_flux_water(-m, -f_h, h_det, -f_qt, qt_det, h_mean, qt_mean, z, lf_ice)[0]))
+    assert np.all(np.isnan(entrainment_flux_water(m, f_h, h_det, f_qt, qt_det, h_mean, qt_mean, z, lf_ice,
+                                                  descending=True)[0]))
 
 
 def test_streamfunction_percentile():

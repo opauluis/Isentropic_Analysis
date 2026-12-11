@@ -163,7 +163,7 @@ def entrainment_two_stream_water(m_up, h_up, h_mean, qt_up, qt_mean, z, lf_ice):
 
 
 def entrainment_flux_water(m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean, z, lf_ice,
-                           source_h=0.0, source_qt=0.0):
+                           source_h=0.0, source_qt=0.0, descending=False):
     '''Bulk entrainment, detrainment and precipitation of a plume from its measured fluxes.
 
     Same budgets as entrainment_two_stream_water, but with the upward fluxes of moist static
@@ -185,9 +185,14 @@ def entrainment_flux_water(m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean, z, l
     m_up, f_h, h_det, f_qt, qt_det, h_mean, qt_mean: (..., nz); fluxes per unit area
     [kg m-2 s-1 times J/kg or kg/kg]; z: heights (nz) [m]; lf_ice: scalar or (..., nz) [J/kg]
     Returns E, D [m-1] and P [kg m-3 s-1] (..., nz); levels with M <= 0 give NaN.
+
+    descending=True solves the same budgets for a descending stream (M < 0, e.g. a slab of the
+    subsiding branch), and levels with M >= 0 give NaN instead. E and D are still per unit M, so
+    with M < 0 the mass exchange rates are E M (inflow, at h_mean) and D M (outflow, at h_det),
+    both >= 0 for a stream that takes in and gives out air; P < 0 is net evaporation.
     '''
     m_up, f_h, h_det, f_qt, qt_det = (np.asarray(x, dtype=float) for x in (m_up, f_h, h_det, f_qt, qt_det))
-    m = np.where(m_up > 0, m_up, np.nan)
+    m = np.where((m_up < 0) if descending else (m_up > 0), m_up, np.nan)
     dm = np.gradient(m, z, axis=-1)
     dfq = np.gradient(f_qt, z, axis=-1) - source_qt
     with np.errstate(invalid='ignore', divide='ignore'):
