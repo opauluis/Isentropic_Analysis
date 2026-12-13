@@ -172,6 +172,7 @@ def ased_solve(dm, gh, gq, h, q, lf, h_e0, q_e0, h_d0, q_d0, pr_mid, mask=None, 
     '''
     with warnings.catch_warnings():
         warnings.filterwarnings('ignore', 'All-NaN slice encountered', RuntimeWarning)   # levels not solved
+        warnings.filterwarnings('ignore', 'Mean of empty slice', RuntimeWarning)
         return _ased_solve(dm, gh, gq, h, q, lf, h_e0, q_e0, h_d0, q_d0, pr_mid, mask, **kw)
 
 
