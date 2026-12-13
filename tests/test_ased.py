@@ -97,3 +97,16 @@ def test_classify_and_cores():
     assert c.tolist() == [[0, 1, 2, 3, 2]]          # a vanishing e keeps the sign of its previous case (C)
     eps, dlt = ased_cores(np.array([1.0, 2.0]), np.array([0.5, 1.0]), np.array([2.0, 0.0]))
     assert eps[0] == 0.5 and dlt[0] == 0.25 and np.isnan(eps[1])
+
+
+def test_loose_tolerance_keeps_last_iterate():
+    # too few iterations to converge strictly: without loose tolerances the level is NaN, with them it is kept
+    f = _forward()
+    strict = _solve(f, n_iter=3)
+    assert not strict['converged'].any() and not strict['loose'].any()
+    assert np.isnan(strict['e']).all()
+    loose = _solve(f, n_iter=3, tol_h_loose=1e9, tol_q_loose=1.0)
+    assert loose['loose'].all() and not loose['converged'].any()
+    assert np.isfinite(loose['e']).all() and np.isfinite(loose['GE']).all()
+    tight = _solve(f, n_iter=3, tol_h_loose=1e-12, tol_q_loose=1e-15)
+    assert not tight['loose'].any()
