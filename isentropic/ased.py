@@ -160,15 +160,20 @@ def ased_solve(dm, gh, gq, h, q, lf, h_e0, q_e0, h_d0, q_d0, pr_mid, mask=None, 
         n_conv iterations to converge; n_pin, n_hist: pin a slab that changes sign of e or d n_pin times
         in the last n_hist iterations; lam, dh_min [J/kg]: weight of the pull toward the previous e;
         dh_ref [J/kg]: scale of the least squares; pin_weight: weight of the pin rows.
+    tol_h_loose [J/kg], tol_q_loose [kg/kg]: optional looser tolerances; a level that does not converge
+        but whose last changes of the stream air are below them is returned as loosely converged
+        (`loose`), with its last iterate kept instead of NaN.
 
     Returns a dict:
-        e, d, p: (nz, nslab) slab rates [kg m-3 s-1] (NaN at levels not converged or not solved);
+        e, d, p: (nz, nslab) slab rates [kg m-3 s-1] (NaN at levels not converged, not loosely
+        converged, or not solved);
         r: (nz, nslab) energy residual [W m-3] where |r| > 1e-3 of the level's largest |b e|, else NaN;
         case: (nz, nslab) 0 A, 1 B, 2 C, 3 D (-1 where not converged);
         GE, GD: (nz, nslab + 1) streams on the edges [kg m-3 s-1, sums of the slab rates];
         HE, QE, HD, QD: (nz, nslab + 1) stream air; converged: (nz,) bool; it_conv: (nz,) iteration at
         which each level converged (-1 if not); n_iter: iterations done; pin_e, pin_d: (nz, nslab) pins;
-        flips: (nz, nslab) case changes; history: (n_hist, nz, nslab) last cases; dH, dq: (nz,) last changes.
+        flips: (nz, nslab) case changes; history: (n_hist, nz, nslab) last cases; dH, dq: (nz,) last changes;
+        loose: (nz,) bool, levels kept by the loose tolerances (all False without tol_h_loose).
     '''
     with warnings.catch_warnings():
         warnings.filterwarnings('ignore', 'All-NaN slice encountered', RuntimeWarning)   # levels not solved
@@ -178,7 +183,8 @@ def ased_solve(dm, gh, gq, h, q, lf, h_e0, q_e0, h_d0, q_d0, pr_mid, mask=None, 
 
 def _ased_solve(dm, gh, gq, h, q, lf, h_e0, q_e0, h_d0, q_d0, pr_mid, mask=None, *,
                alpha=0.3, n_iter=300, tol_h=1.0, tol_q=1e-6, tol_e=1e-3, n_conv=5,
-               n_pin=6, n_hist=30, lam=1e-2, dh_min=500.0, dh_ref=1e3, pin_weight=1e2):
+               n_pin=6, n_hist=30, lam=1e-2, dh_min=500.0, dh_ref=1e3, pin_weight=1e2,
+               tol_h_loose=None, tol_q_loose=None):
     dm, gh, gq, h, q, lf = (np.asarray(x, dtype=float) for x in (dm, gh, gq, h, q, lf))
     nz, nsl = dm.shape
     if mask is None:
@@ -271,12 +277,17 @@ def _ased_solve(dm, gh, gq, h, q, lf, h_e0, q_e0, h_d0, q_d0, pr_mid, mask=None,
         if np.all((small >= n_conv)[mask]):
             break
     converged = mask & (small >= n_conv)
-    keep = converged[:, None]
+    # loosely converged: not converged, but the last change of the stream air is below the loose tolerances
+    loose = np.zeros(nz, bool)
+    if tol_h_loose is not None:
+        with np.errstate(invalid='ignore'):
+            loose = mask & ~converged & (dH < tol_h_loose) & (dq < (np.inf if tol_q_loose is None else tol_q_loose))
+    keep = (converged | loose)[:, None]
     return dict(e=np.where(keep, e, np.nan), d=np.where(keep, d, np.nan), p=np.where(keep, p, np.nan),
                 r=np.where(keep, r, np.nan), case=np.where(keep, case, -1),
                 GE=np.where(keep, GE, np.nan), GD=np.where(keep, GD, np.nan),
                 HE=HE, QE=QE, HD=HD, QD=QD, converged=converged, it_conv=it_conv, n_iter=it + 1,
-                pin_e=pin_e, pin_d=pin_d, flips=flips, history=hist, dH=dH, dq=dq)
+                pin_e=pin_e, pin_d=pin_d, flips=flips, history=hist, dH=dH, dq=dq, loose=loose)
 
 
 def ased_cores(GE, GD, m_core):
