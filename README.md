@@ -52,6 +52,11 @@ outside the repository first.
   fluxes sum(rho w h), sum(rho w qt), with the detrained air at given h and qt). `streamfunction_percentile` recasts Psi in (z, pr), pr in [-1, 1] a signed
   percentile of the descending (pr < 0) and ascending (pr > 0) mass flux, 0 at the extremum of Psi
   (reversed cells, with the ascent at lower theta_e than the descent, included).
+- `isentropic/ased.py`: air-stream entrainment-detrainment (ASED, `ased_solve`): mass, water and
+  moist static energy budgets of every pr slab on [-1, 1], coupled by two air streams in pr (G_E toward
+  high pr, G_D toward low pr, both kept >= 0), solved per level by bounded least squares from a PM13
+  two-stream start; `ased_cores` gives the entrainment and detrainment G_E/M_p, G_D/M_p of nested cores.
+  The method is described in the module docstring.
 - `isentropic/sam.py`: SAM 3D output to mass flux, theta_e and frozen theta_e, cloud mask
   (QN > 0.01 g/kg), and the conditional sums in both coordinates.
 - `scripts/sam_iso_integrals.py`: conditional sums of every snapshot of a SAM run, written to
