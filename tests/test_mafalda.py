@@ -163,3 +163,25 @@ def test_totals_and_surface_row(bowl):
     assert cyc2[0]['z_bot'] < z[k0]          # closes in the added layer (Psi linear to 0 at z = 0)
     assert cyc2[-1]['z_bot'] > z[k0]
     assert np.isfinite(cyc2[0]['Wmax'])
+
+
+def test_uneven_bands(bowl):
+    psi, z, theta_edge = bowl
+    e = mf.band_edges(N, 2.0)
+    assert e[0] == 0.0 and e[-1] == 1.0 and np.all(np.diff(np.diff(e)) > 0)
+    traj = mf.trajectories(psi, z, theta_edge, N, power=2.0)
+    np.testing.assert_allclose(sum(t['dpsi'] for t in traj), 1.0, rtol=1e-3)
+    np.testing.assert_allclose([t['level'] for t in traj], -0.5 * (e[1:] + e[:-1]), rtol=1e-3)
+    # power = 1 is P16 Eq. 5
+    t1 = mf.trajectories(psi, z, theta_edge, N, power=1.0)
+    t0 = mf.trajectories(psi, z, theta_edge, N)
+    assert [t['level'] for t in t1] == [t['level'] for t in t0]
+    # Wb = beta * area, area linear in the level: sum dpsi * Wb = beta pi A B / 2 for both spacings
+    dth = theta_edge[1] - theta_edge[0]
+    theta = theta_edge - 0.5 * dth
+    ZZ, TT = np.meshgrid(z, theta, indexing='ij')
+    f = {'b': 1e-3 * TT}
+    w1 = mf.totals(mf.mafalda(psi, z, theta_edge, theta, f, n=40))['Wb']
+    w2 = mf.totals(mf.mafalda(psi, z, theta_edge, theta, f, n=40, power=2.0))['Wb']
+    assert w1 == pytest.approx(1e-3 * np.pi * A * B / 2, rel=1e-3)
+    assert w2 == pytest.approx(1e-3 * np.pi * A * B / 2, rel=1e-3)
