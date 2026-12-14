@@ -138,6 +138,37 @@ def trajectories(psi, z, theta_edge, n=20, z_surface=0.0, power=1.0, edges=None)
     return out
 
 
+def band_sums(psi, flux, edges):
+    '''Sums of a binned flux over the Psi bands of the cycles, level by level.
+
+    psi: streamfunction (nz, nbin) at the upper bin edges (cumulative sum of the mass flux from the
+         lowest bin, so 0 at the lower edge of bin 0)
+    flux: per-bin flux per unit domain area (nz, nbin) (e.g. MFB / A), or a stack (..., nz, nbin)
+    edges: band edges in units of min(Psi), increasing from 0 to 1 (as in trajectories)
+
+    Bin i spans Psi from psi[:, i-1] to psi[:, i]; the part of that interval inside band k,
+    [e_k, e_k-1] min(Psi), takes the same fraction of the bin's flux (the flux spread uniformly in
+    Psi across the bin). Returns (..., n, nz). For the mass flux itself this gives +dPsi_k on the
+    ascending branch and -dPsi_k on the descending one; for a flux sum(rho w X) it gives
+    dPsi_k (X_up - X_down) at each level, so that the z-integral is dPsi_k cyc X dz without any
+    division by the mass flux. Bins with Psi > 0 (reversed cells) fall in no band.
+    '''
+    psi = np.nan_to_num(np.asarray(psi, float))
+    flux = np.nan_to_num(np.asarray(flux, float))
+    lev = np.asarray(edges, float) * psi.min()                     # 0 > lev_1 > ... > min(Psi)
+    lower = np.concatenate([np.zeros(psi.shape[:-1] + (1,)), psi[..., :-1]], -1)
+    lo, hi = np.minimum(lower, psi), np.maximum(lower, psi)
+    width = hi - lo
+    out = []
+    for k in range(1, len(lev)):
+        top, bot = lev[k - 1], lev[k]                              # band [bot, top], bot < top <= 0
+        ov = np.clip(np.minimum(hi, top) - np.maximum(lo, bot), 0.0, None)
+        inside = (psi >= bot) & (psi < top) if k > 1 else (psi >= bot) & (psi <= top)
+        w = np.where(width > 0, ov / np.where(width > 0, width, 1.0), inside.astype(float))
+        out.append(np.sum(flux * w, -1))
+    return np.stack(out, -2)
+
+
 def along(fields, z, theta, traj, profiles=None):
     '''Conditional means along a trajectory, P16 Eq. (6).
 
@@ -206,7 +237,8 @@ def _carnot(q_in, q_out, s_in, s_out, gibbs_t):
             'DG': t_out * gibbs_t}
 
 
-def mafalda(psi, z, theta_edge, theta, fields, n=20, G=G, profiles=None, z_surface=0.0, power=1.0, edges=None):
+def mafalda(psi, z, theta_edge, theta, fields, n=20, G=G, profiles=None, z_surface=0.0, power=1.0, edges=None,
+            fluxes=None):
     '''Full MAFALDA analysis.
 
     psi: streamfunction (nz, nbin) at theta_edge
@@ -218,6 +250,10 @@ def mafalda(psi, z, theta_edge, theta, fields, n=20, G=G, profiles=None, z_surfa
     n: number of cycles
     profiles: dict {name: profile (nz)} of functions of height only, e.g. {'p': pbar}
     z_surface, power, edges: see trajectories
+    fluxes: dict {name: per-bin flux per unit area (nz, nbin)}, e.g. the residual flux
+            MFB / A - MF / A * b~ (the part of the measured flux that the conditional means miss).
+            Each cycle gets 'flux_<name>' = int band_sums dz / dpsi, the flux-based counterpart
+            of cyc X dz per unit mass (J/kg for b), and 'flux_<name>_z', the band sum per level.
 
     Returns a list of n dicts, one per cycle, with the trajectory, the fields along it
     ('path', including 'z' and 'theta_e'), and the terms of work_budget.
@@ -225,6 +261,15 @@ def mafalda(psi, z, theta_edge, theta, fields, n=20, G=G, profiles=None, z_surfa
     '''
     cycles = trajectories(psi, z, theta_edge, n, z_surface=z_surface, power=power, edges=edges)
     zf = np.asarray(z, float)
+    e = band_edges(n, power) if edges is None else np.asarray(edges, float)
+    for name, f in (fluxes or {}).items():
+        bs = band_sums(psi, f, e)                                  # (n, nz)
+        integ = np.sum(0.5 * (bs[:, 1:] + bs[:, :-1]) * np.diff(zf), -1)
+        if z_surface is not None and zf[0] > z_surface:            # flux 0 at the surface
+            integ = integ + 0.5 * bs[:, 0] * (zf[0] - z_surface)
+        for c, v, prof in zip(cycles, integ, bs):
+            c[f'flux_{name}'] = v / c['dpsi'] if c['dpsi'] > 0 else np.nan
+            c[f'flux_{name}_z'] = prof
     fields = dict(fields)
     profiles = dict(profiles or {})
     if z_surface is not None and zf[0] > z_surface:
