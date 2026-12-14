@@ -185,3 +185,34 @@ def test_uneven_bands(bowl):
     w2 = mf.totals(mf.mafalda(psi, z, theta_edge, theta, f, n=40, power=2.0))['Wb']
     assert w1 == pytest.approx(1e-3 * np.pi * A * B / 2, rel=1e-3)
     assert w2 == pytest.approx(1e-3 * np.pi * A * B / 2, rel=1e-3)
+
+
+def test_band_sums_mass_and_flux():
+    # descent in the low-theta half, ascent in the high half, zero net: Psi <= 0 everywhere.
+    # Band sums of MF cancel between the branches; band sums of any flux add up to its total.
+    rng = np.random.default_rng(3)
+    nz, nh = 6, 20
+    g = rng.random((nz, nh)) + 0.1
+    mf_ = np.concatenate([-g, g[:, rng.permutation(nh)]], -1)
+    psi = np.cumsum(mf_, -1)
+    assert np.all(psi <= 1e-12)
+    e = mf.band_edges(8, 1.5)
+    np.testing.assert_allclose(mf.band_sums(psi, mf_, e), 0.0, atol=1e-12)
+    np.testing.assert_allclose(mf.band_sums(psi, np.maximum(mf_, 0), e).sum(0), g.sum(-1), rtol=1e-12)
+    x = rng.normal(size=mf_.shape)
+    np.testing.assert_allclose(mf.band_sums(psi, mf_ * x, e).sum(0), (mf_ * x).sum(-1), atol=1e-12)
+
+
+def test_flux_matches_cycle_integral(bowl):
+    # for a flux MF * X with X the conditional mean, the band integral equals dpsi cyc X dz
+    psi, z, theta_edge = bowl
+    dth = theta_edge[1] - theta_edge[0]
+    theta = theta_edge - 0.5 * dth
+    ZZ, TT = np.meshgrid(z, theta, indexing='ij')
+    X = 1e-3 * TT
+    mf_ = np.diff(np.concatenate([np.zeros((len(z), 1)), psi], 1), axis=1)
+    cycles = mf.mafalda(psi, z, theta_edge, theta, {'b': X}, n=N, power=1.5, fluxes={'b': mf_ * X})
+    for c in cycles:
+        assert c['flux_b'] == pytest.approx(c['Wb'], rel=2e-2)
+    tot_flux = sum(c['dpsi'] * c['flux_b'] for c in cycles)
+    assert tot_flux == pytest.approx(1e-3 * np.pi * A * B / 2, rel=2e-3)
