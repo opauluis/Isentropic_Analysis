@@ -7,7 +7,7 @@ Pauluis and Zhang 2017).
 ## Install
 
 ```
-pip install -e .            # core (numpy only)
+pip install -e .            # core (numpy, contourpy)
 pip install -e ".[io,test]" # plus xarray/netCDF/intake for the scripts, and pytest
 pip install -e ".[io,notebook]"  # plus JupyterLab, ipykernel and matplotlib
 ```
@@ -57,6 +57,15 @@ outside the repository first.
   high pr, G_D toward low pr, both kept >= 0), solved per level by bounded least squares from a PM13
   two-stream start; `ased_cores` gives the entrainment and detrainment G_E/M_p, G_D/M_p of nested cores.
   The method is described in the module docstring.
+- `isentropic/mafalda.py`: MAFALDA (Pauluis 2016; Pauluis and Zhang 2017). `mafalda` takes the
+  streamfunction and conditional means on the (z, theta_e) grid and returns N cycles (isolines
+  Psi = (2k-1)/(2N) min Psi), each with its path, the work decomposition `Wmax = Wb + Wp + Dg`
+  (P16 Eq. 12), the total work `W = -cyc alpha_d dp`, and the heat-engine terms of PZ17 (Q_in, Q_out,
+  T_in, T_out, Carnot efficiency, Gibbs penalty DG, W_KE, eta), plus the residuals
+  `res_gibbs = Q_in + Q_out - W` and `res_hot = W - Wb - Wp`. `totals` gives the power of the
+  whole circulation [W m-2] (P16 Eq. 14). `state_fields` evaluates s, h, alpha_d and the Gibbs free
+  energies from (p, T, rv, rl, ri), either point-wise before binning or from conditional means;
+  `buoyancy_sam` gives SAM's buoyancy from conditional means.
 - `isentropic/sam.py`: SAM 3D output to mass flux, theta_e and frozen theta_e, cloud mask
   (QN > 0.01 g/kg), and the conditional sums in both coordinates.
 - `scripts/sam_iso_integrals.py`: conditional sums of every snapshot of a SAM run, written to
