@@ -4,6 +4,8 @@ Pauluis (2016, JAS 73, 4407-4425; P16) and Pauluis and Zhang (2017, JAS 74, 3367
 
 1. Mean trajectories are isolines of the isentropic streamfunction Psi(z, theta_e) < 0,
    Psi = (2k - 1) / (2N) min(Psi), k = 1..N (P16 Eq. 5), each carrying -min(Psi) / N.
+   Optionally the bands [e_k-1, e_k] min(Psi) are uneven (band_edges, power > 1: narrower near
+   Psi = 0, to resolve the deep cycles); cycle k is the isoline at mid-band and carries its band.
 2. Properties along a trajectory are the conditional means at the same (z, theta_e) (P16 Eq. 6).
 3. Each trajectory is a closed thermodynamic cycle, per unit mass of dry air (J/kg):
 
@@ -70,7 +72,13 @@ def interp_zth(field, z, theta, zq, thq):
             + tz * (1 - tt) * field[k + 1, i] + tz * tt * field[k + 1, i + 1])
 
 
-def trajectories(psi, z, theta_edge, n=20, z_surface=0.0):
+def band_edges(n=20, power=1.0):
+    '''Edges e_0 = 0 < ... < e_n = 1, in units of min(Psi), of the bands of the n cycles: e_j = (j/n)**power.
+    power = 1 gives the equal bands of P16 Eq. (5); power > 1 gives narrower bands near Psi = 0 (the deep cycles).'''
+    return (np.arange(n + 1) / n) ** power
+
+
+def trajectories(psi, z, theta_edge, n=20, z_surface=0.0, power=1.0, edges=None):
     '''MAFALDA mean trajectories: isolines of Psi at the levels of P16 Eq. (5).
 
     psi: streamfunction (nz, nbin), from analysis.streamfunction
@@ -79,10 +87,15 @@ def trajectories(psi, z, theta_edge, n=20, z_surface=0.0):
     n: number of cycles
     z_surface: if z[0] > z_surface, a row Psi = 0 (no flow through the surface) is added at
                z_surface so that the shallow cycles close; None to leave psi as it is
+    power, edges: band edges in units of min(Psi), band_edges(n, power) unless edges (increasing
+               from 0 to 1, n + 1 values) is given. Cycle k is the isoline at the middle of band k
+               and carries its mass transport -min(Psi) (e_k - e_k-1). The default (power = 1) is
+               P16 Eq. (5): Psi = (2k - 1) / (2n) min(Psi), each cycle carrying -min(Psi) / n.
 
     Returns a list of n dicts with
       'level': value of Psi on the trajectory
-      'dpsi': mass transport of the cycle, -min(Psi) / n [kg m-2 s-1]
+      'dpsi': mass transport of the cycle [kg m-2 s-1]
+      'band': (e_k-1, e_k)
       'z', 'theta_e': closed path (last point not repeated), oriented along the flow
                       (upward where Psi increases with theta_e)
       'closed': whether the isoline is closed (an open one is closed by its chord)
@@ -98,12 +111,15 @@ def trajectories(psi, z, theta_edge, n=20, z_surface=0.0):
         z = np.concatenate([[z_surface], z])
         psi = np.concatenate([np.zeros((1, psi.shape[1])), psi])
     psi_min = psi.min()
+    edges = band_edges(n, power) if edges is None else np.asarray(edges, float)
+    n = len(edges) - 1
     gen = contourpy.contour_generator(x=theta_edge, y=z, z=psi, line_type='Separate')
     dpsi_dz, dpsi_dth = np.gradient(psi, z, theta_edge)
     out = []
     for k in range(1, n + 1):
-        level = (2 * k - 1) / (2 * n) * psi_min
-        cyc = {'level': level, 'dpsi': -psi_min / n, 'z': np.empty(0), 'theta_e': np.empty(0),
+        level = 0.5 * (edges[k - 1] + edges[k]) * psi_min
+        cyc = {'level': level, 'dpsi': -psi_min * (edges[k] - edges[k - 1]),
+               'band': (float(edges[k - 1]), float(edges[k])), 'z': np.empty(0), 'theta_e': np.empty(0),
                'closed': False, 'z_top': np.nan, 'z_bot': np.nan}
         lines = gen.lines(level) if psi_min < 0 else []
         if lines:
@@ -190,7 +206,7 @@ def _carnot(q_in, q_out, s_in, s_out, gibbs_t):
             'DG': t_out * gibbs_t}
 
 
-def mafalda(psi, z, theta_edge, theta, fields, n=20, G=G, profiles=None, z_surface=0.0):
+def mafalda(psi, z, theta_edge, theta, fields, n=20, G=G, profiles=None, z_surface=0.0, power=1.0, edges=None):
     '''Full MAFALDA analysis.
 
     psi: streamfunction (nz, nbin) at theta_edge
@@ -201,13 +217,13 @@ def mafalda(psi, z, theta_edge, theta, fields, n=20, G=G, profiles=None, z_surfa
             (see work_budget for the names used)
     n: number of cycles
     profiles: dict {name: profile (nz)} of functions of height only, e.g. {'p': pbar}
-    z_surface: see trajectories
+    z_surface, power, edges: see trajectories
 
     Returns a list of n dicts, one per cycle, with the trajectory, the fields along it
     ('path', including 'z' and 'theta_e'), and the terms of work_budget.
     totals() sums dpsi * W over the cycles for the power of the whole circulation [W m-2], P16 Eq. (14).
     '''
-    cycles = trajectories(psi, z, theta_edge, n, z_surface=z_surface)
+    cycles = trajectories(psi, z, theta_edge, n, z_surface=z_surface, power=power, edges=edges)
     zf = np.asarray(z, float)
     fields = dict(fields)
     profiles = dict(profiles or {})

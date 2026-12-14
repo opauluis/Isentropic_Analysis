@@ -63,7 +63,8 @@ outside the repository first.
   (P16 Eq. 12), the total work `W = -cyc alpha_d dp`, and the heat-engine terms of PZ17 (Q_in, Q_out,
   T_in, T_out, Carnot efficiency, Gibbs penalty DG, W_KE, eta), plus the residuals
   `res_gibbs = Q_in + Q_out - W` and `res_hot = W - Wb - Wp`. `totals` gives the power of the
-  whole circulation [W m-2] (P16 Eq. 14). `state_fields` evaluates s, h, alpha_d and the Gibbs free
+  whole circulation [W m-2] (P16 Eq. 14). `power` > 1 (or explicit `edges`) narrows the
+  Psi bands near Psi = 0 so that more cycles resolve deep convection; each cycle carries its band. `state_fields` evaluates s, h, alpha_d and the Gibbs free
   energies from (p, T, rv, rl, ri), either point-wise before binning or from conditional means;
   `buoyancy_sam` gives SAM's buoyancy from conditional means.
 - `isentropic/sam.py`: SAM 3D output to mass flux, theta_e and frozen theta_e, cloud mask
