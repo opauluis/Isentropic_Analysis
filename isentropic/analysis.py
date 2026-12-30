@@ -216,7 +216,7 @@ def _interp_ascent(pr, x, y):
     return np.where(pr <= 0.0, y[np.searchsorted(x, 0.0, side='right') - 1], out)
 
 
-def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None, psi_threshold=0.0):
+def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None, psi_threshold=0.0, extremum='abs'):
     '''The isentropic streamfunction recast in (z, pr), pr in [-1, 1] a signed percentile.
 
     Psi(z, theta) (Eq. 3, cumulated from the lowest theta) is split at theta*(z), the theta of
@@ -236,6 +236,11 @@ def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None,
     pr: percentile edges, increasing from -1 to 1 (default -1, -0.95, ..., 1)
     flux_sums: optional dict {name: conditional sum of rho * w * f * area}
     psi_threshold: levels with |Psi_ext| below this [kg m-2 s-1] are left out (NaN)
+    extremum: 'abs' (default), theta* at the extremum of Psi of largest magnitude; 'min', theta* at
+        the minimum of Psi (the usual cell only, reversed cells left out). Use 'min' for an open
+        region (a box or group of boxes), whose Psi ends at its net vertical mass flux W instead of
+        0: the two branches are then normalised by their own mass fluxes, M_down = -min Psi and
+        M_up = W - min Psi, and a large net ascent W is not taken for a reversed cell.
 
     Returns a dict with
       'pr': the edges (npr)
@@ -245,6 +250,8 @@ def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None,
       'psi': Psi of the two branches (the bins kept) at theta(z, pr) (..., nz, npr)
       'f': {name: mean of f over each class [pr_k, pr_k+1], weighted by rho * w (..., nz, npr - 1)}
     '''
+    if extremum not in ('abs', 'min'):
+        raise ValueError(f"extremum must be 'abs' or 'min', not {extremum!r}")
     pr = np.linspace(-1.0, 1.0, 41) if pr is None else np.asarray(pr, dtype=float)
     mf = np.asarray(mf_sum, dtype=float)
     lead, nbin = mf.shape[:-1], mf.shape[-1]
@@ -259,7 +266,7 @@ def streamfunction_percentile(mf_sum, area, theta, dth, pr=None, flux_sums=None,
     b = np.arange(nbin)
     for i in range(n):
         psi = np.concatenate([[0.0], np.cumsum(mf2[i])]) / a_tot[i]
-        j = int(np.argmax(np.abs(psi)))   # edge of theta*
+        j = int(np.argmin(psi)) if extremum == 'min' else int(np.argmax(np.abs(psi)))   # edge of theta*
         sgn = np.sign(psi[j])              # -1: usual cell, +1: reversed cell
         if sgn == 0 or not abs(psi[j]) >= psi_threshold:
             continue
