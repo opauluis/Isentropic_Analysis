@@ -240,3 +240,25 @@ def test_streamfunction_percentile_reversed_cell():
     # below the threshold: left out
     weak = streamfunction_percentile(mf, area, theta, 1.0, pr, psi_threshold=5.0)
     assert np.all(np.isnan(weak['theta']))
+
+
+def test_streamfunction_percentile_open_region_min():
+    # an open region: descent of 1 in the cold bins, ascent of 3 in the warm ones (net ascent W = 2)
+    th = np.arange(300.0, 310.0, 1.0)
+    mf = np.array([[-0.5, -0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0]])
+    area = np.ones_like(mf)
+    pr = np.linspace(-1, 1, 5)
+    r_abs = streamfunction_percentile(mf, area, th, 1.0, pr)
+    assert np.isnan(r_abs['theta']).all()              # |W| > |min Psi|: no valid split with 'abs', level lost
+    r = streamfunction_percentile(mf, area, th, 1.0, pr, extremum='min')
+    a = area.sum()
+    assert not r['reversed'][0]
+    assert np.isclose(r['M_down'][0], -1.0 / a) and np.isclose(r['M_up'][0], 3.0 / a)
+    assert np.isclose(r['psi_ext'][0], -1.0 / a)
+    # pr = -0.5: half of the descent; pr = 0.5: half of the ascent (1.5 of 3)
+    assert np.isclose(r['theta'][0, 1], 300.5) and np.isclose(r['theta'][0, 2], 301.5) and np.isclose(r['theta'][0, 3], 307.0)
+    # closed cells: 'min' and 'abs' agree
+    mf2 = np.array([[-0.5, -0.5, 0.0, 0.5, 0.5]]); th2 = th[:5]
+    r1 = streamfunction_percentile(mf2, np.ones_like(mf2), th2, 1.0, pr)
+    r2 = streamfunction_percentile(mf2, np.ones_like(mf2), th2, 1.0, pr, extremum='min')
+    assert np.allclose(r1['theta'], r2['theta'])
